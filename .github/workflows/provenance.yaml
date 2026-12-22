@@ -1,0 +1,97 @@
+# This workflow runs in the public repository.  It rebuilds a published release
+# from the public sources, checks that the result is identical to the published
+# binaries, and attests the provenance of these binaries.  To check a binary:
+#
+#   gh attestation verify ./dnsproxy --repo AdguardTeam/dnsproxy
+'env':
+  'TAG': '${{ inputs.tag || github.event.release.tag_name }}'
+'jobs':
+  'Provenance':
+    'if': |
+      ${{ github.repository_owner != 'AdGuardSoftwareLimited' }}
+    'permissions':
+      'attestations': 'write'
+      'contents': 'read'
+      # Sign the attestations with the identity of this workflow.
+      'id-token': 'write'
+    'runs-on': 'ubuntu-latest'
+    'steps':
+      - 'uses': 'actions/checkout@v6'
+        'with':
+          'ref': 'refs/tags/${{ env.TAG }}'
+          # Set to false to avoid GITHUB_TOKEN leaking.
+          #
+          # See https://github.com/actions/checkout/issues/485#issuecomment-934422611.
+          'persist-credentials': false
+      - 'uses': 'actions/setup-go@v6'
+        'with':
+          'cache': false
+          'go-version-file': 'go.mod'
+      - 'name': 'Rebuild the release'
+        'run': |
+          #!/bin/sh
+
+          set -e -f -u
+
+          revision="$(git rev-parse HEAD)"
+          committime="$(git log -1 --format=%ct)"
+
+          # The release is built without the .git directory, so do not let Go
+          # record the VCS information.
+          make \
+              APP_VERSION="$TAG" \
+              BRANCH="$TAG" \
+              DIST_DIR='build' \
+              GOFLAGS='-buildvcs=false' \
+              REVISION="$revision" \
+              SOURCE_DATE_EPOCH="$committime" \
+              release \
+              ;
+      - 'env':
+          'GH_TOKEN': '${{ github.token }}'
+        'name': 'Compare with the published binaries'
+        'run': |
+          #!/bin/sh
+
+          set -e -u
+
+          mkdir published
+          gh release download "$TAG" \
+              --dir published \
+              --pattern 'dnsproxy-*' \
+              --repo "$GITHUB_REPOSITORY" \
+              ;
+
+          for archive in published/dnsproxy-*; do
+              case "$archive" in
+              *.zip) unzip -q "$archive" -d published ;;
+              *.tar.gz) tar -C published -x -z -f "$archive" ;;
+              esac
+          done
+
+          # Compare in both directions, so that nothing is missing or extra.
+          (cd published && sha256sum ./*/dnsproxy*) | sort -k 2 >published.txt
+          (cd build && sha256sum ./*/dnsproxy*) | sort -k 2 >rebuilt.txt
+          test -s published.txt
+          diff published.txt rebuilt.txt
+          cat rebuilt.txt
+      - 'uses': 'actions/attest-build-provenance@v4'
+        'with':
+          'subject-checksums': 'rebuilt.txt'
+'name': 'Release provenance'
+'on':
+  'release':
+    'types':
+      - 'published'
+  'workflow_dispatch':
+    'inputs':
+      'tag':
+        'description': 'Tag of an already published release'
+        'required': true
+        'type': 'string'
+# Permissions are disabled for all the jobs by default, and then overridden for
+# specific jobs if needed.  This is a recommended practice for security reasons,
+# and also allows to avoid mistakes with permissions when creating new jobs.
+#
+# See https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#permissions.
+'permissions': {}
