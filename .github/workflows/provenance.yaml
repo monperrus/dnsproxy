@@ -4,7 +4,7 @@
 #
 #   gh attestation verify ./dnsproxy --repo AdguardTeam/dnsproxy
 'env':
-  'TAG': '${{ inputs.tag || github.event.release.tag_name }}'
+  'TAG': 'v0.87.1'
 'jobs':
   'Provenance':
     'if': |
@@ -59,7 +59,7 @@
           gh release download "$TAG" \
               --dir published \
               --pattern 'dnsproxy-*' \
-              --repo "$GITHUB_REPOSITORY" \
+              --repo 'AdguardTeam/dnsproxy' \
               ;
 
           for archive in published/dnsproxy-*; do
@@ -80,6 +80,10 @@
           'subject-checksums': 'rebuilt.txt'
 'name': 'Release provenance'
 'on':
+  # Test only, in this fork: attest the binaries that AdguardTeam published.
+  'push':
+    'branches':
+      - 'provenance-test'
   'release':
     'types':
       - 'published'
